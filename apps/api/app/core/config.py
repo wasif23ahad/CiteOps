@@ -98,7 +98,7 @@ class Settings(BaseSettings):
     gemini_thinking_level: Literal["low", "medium", "high"] = "low"
 
     groq_api_key: str = ""
-    groq_fallback_model: str = "llama-3.3-70b-versatile"
+    groq_fallback_model: str = "openai/gpt-oss-120b"
 
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "qwen3:8b"

@@ -20,6 +20,7 @@ from app.core.config import (
 )
 from app.core.rate_limit import RateLimitDecision, RateLimitExceededError
 from app.core.telemetry import TelemetryTracer
+from app.db.pool import _DROP_TO_RLS_ROLE_ATTR, tenant_transaction
 from app.domain.models import DocType, GroundedLLMResult, RerankedChunk, RetrievedChunk
 from app.main import create_app
 from app.schemas.query import QueryRequest
@@ -392,3 +393,43 @@ def test_llm_router_enforces_gemini_minimum_10s_deadline() -> None:
 
     clamped_router = ResilientLLMRouter(settings, request_timeout_ms=5_000)
     assert clamped_router._request_timeout_ms == 10_000
+
+
+@pytest.mark.asyncio
+async def test_tenant_transaction_drops_to_citeops_app_role_when_enabled() -> None:
+    """Verify hosted-DB owner connections drop to NOBYPASSRLS `citeops_app` in a single query."""
+    from contextlib import asynccontextmanager
+
+    executed: list[tuple[str, tuple[Any, ...]]] = []
+
+    class _FakeConn:
+        def __init__(self, drop_role: bool) -> None:
+            setattr(self, _DROP_TO_RLS_ROLE_ATTR, drop_role)
+
+        @asynccontextmanager
+        async def transaction(self) -> Any:
+            yield
+
+        async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
+            executed.append((sql, params))
+
+    class _FakePool:
+        def __init__(self, conn: _FakeConn) -> None:
+            self._conn = conn
+
+        @asynccontextmanager
+        async def connection(self) -> Any:
+            yield self._conn
+
+    async with tenant_transaction(_FakePool(_FakeConn(drop_role=True)), "acme-corp"):  # type: ignore[arg-type]
+        pass
+    assert len(executed) == 1
+    assert "set_config('role', 'citeops_app', true)" in executed[0][0]
+    assert executed[0][1] == ("acme-corp",)
+
+    executed.clear()
+    async with tenant_transaction(_FakePool(_FakeConn(drop_role=False)), "globex-io"):  # type: ignore[arg-type]
+        pass
+    assert len(executed) == 1
+    assert "set_config('role'" not in executed[0][0]
+    assert executed[0][1] == ("globex-io",)

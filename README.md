@@ -6,14 +6,17 @@
 
 **Deterministic, citation-locked Enterprise RAG with PostgreSQL 17 Row-Level Security, single-CTE hybrid retrieval, calibrated ONNX reranking, generation-versioned semantic caching, and automated DeepEval CI/CD quality gates.**
 
+[![Live Demo](https://img.shields.io/badge/Live_Demo-citeops.vercel.app-10B981?style=flat-square&logo=vercel&logoColor=white)](https://citeops.vercel.app)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16-000000?style=flat-square&logo=next.js&logoColor=white)](https://nextjs.org/)
 [![React 19](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
-[![PostgreSQL 17 + pgvector](https://img.shields.io/badge/PostgreSQL_17-pgvector_0.8.6-4169E1?style=flat-square&logo=postgresql&logoColor=white)](https://github.com/pgvector/pgvector)
-[![Redis 8](https://img.shields.io/badge/Redis_8-Upstash_Compatible-DC382D?style=flat-square&logo=redis&logoColor=white)](https://redis.io/)
+[![PostgreSQL + pgvector](https://img.shields.io/badge/PostgreSQL_17%2F18-pgvector_0.8.7-4169E1?style=flat-square&logo=postgresql&logoColor=white)](https://github.com/pgvector/pgvector)
+[![Redis 8](https://img.shields.io/badge/Redis_8-Upstash_Free-DC382D?style=flat-square&logo=redis&logoColor=white)](https://redis.io/)
 [![DeepEval](https://img.shields.io/badge/Evals-DeepEval_%2B_Pytest-7C3AED?style=flat-square)](https://docs.confident-ai.com/)
 [![Langfuse OTel](https://img.shields.io/badge/Observability-Langfuse_OTel-0EA5E9?style=flat-square)](https://langfuse.com/)
+
+**Live Production Deployment (`$0/month`):** [**https://citeops.vercel.app**](https://citeops.vercel.app) *(Vercel Services + Neon Free Postgres + Upstash Redis Free + Google AI Studio Free)*
 
 [Architecture](#system-architecture) • [Engineering Deep Dive](#core-engineering-pillars) • [Benchmarks & Evals](#evaluation-framework--verified-benchmarks) • [Workbench UI](#evidence-workbench-frontend-appsweb) • [API Reference](#rest-api-reference) • [Quick Start](#getting-started) • [ADRs](#architecture-decision-records-adrs)
 
@@ -41,9 +44,9 @@ Most RAG demos look convincing on toy data and fail immediately in enterprise B2
 | **Exact-Code + Semantic Recall** | Single-CTE `pgvector 0.8` iterative HNSW + dual-dictionary `tsvector` (`simple` + `english`) RRF + ONNX reranker with exact-code floor | Context Recall@5 `>= 0.85` | **`0.9750` across all 50 golden queries (`1.000` on 12-Q smoke suite)** |
 | **Verifiable Grounding & Citations** | Strict Pydantic JSON schema (`temperature=0.0`) + deterministic `CitationVerifierAndHydrator` hydrating metadata exclusively from Postgres | Faithfulness `>= 0.90`, Citation Validity `100%` | **`1.000` Faithfulness, `1.000` Answer Relevancy, `100.0%` Citation Validity** *(smoke suite)* |
 | **Zero-Hallucination Abstention** | Dual-gate abstention: Gate-1 pre-LLM reranker threshold (`0.35`, 0 LLM calls) + Gate-2 LLM & verifier fail-safe downgrade | Abstention Accuracy `100%` | **`100.0%` abstention on out-of-scope & cross-tenant probes** |
-| **Sub-50 ms Repeat Query Latency** | Generation-versioned L1 exact SHA-256 + L2 vectorized NumPy semantic cache (`> 0.95` cosine) with `O(1)` `INCR` invalidation | Warm cache p95 `< 50 ms` | **`1.0 ms` p50 / `2.0 ms` p95 warm L1 cache hits** *(vs. `2,463 ms` p50 cold RAG)* |
-| **Zero-Cost Idempotent Syncs** | SHA-256 `content_hash` fast-path lookup before parsing or embedding | `$0` re-embedding on unchanged docs | **`status: "skipped_unchanged"` with `0` embedding calls** |
-| **Automated Regression Prevention** | Two-tier GitHub Actions CI: 46 unit/RLS tests + 50-Q deterministic Recall@5 + 12-Q PR / 50-Q nightly DeepEval gates | Automated PR block on SLO breach | **Enforced via `.github/workflows/ci.yml` & `eval_full.yml`** |
+| **Sub-50 ms Repeat Query Latency** | Generation-versioned L1 exact SHA-256 + L2 vectorized NumPy semantic cache (`> 0.95` cosine) with `O(1)` `INCR` invalidation | Warm cache p95 `< 50 ms` | **`1.0 ms` p50 / `2.0 ms` p95 local; `5.0 ms` p50 / `5.4 ms` p95 live on Vercel + Upstash** |
+| **Zero-Cost Idempotent Syncs** | SHA-256 `content_hash` fast-path lookup before parsing or embedding | `$0` re-embedding on unchanged docs | **`status: "skipped_unchanged"` (`6–10 ms` live on Vercel, `0` embedding calls)** |
+| **Automated Regression Prevention** | Two-tier GitHub Actions CI: 51 unit/RLS/serverless tests + 50-Q deterministic Recall@5 + 12-Q PR / 50-Q nightly DeepEval gates | Automated PR block on SLO breach | **Enforced via `.github/workflows/ci.yml` & `eval_full.yml`** |
 
 ---
 
@@ -98,7 +101,7 @@ flowchart TB
 
     subgraph AIAndTelemetry["AI Inference & Observability Plane"]
         Gemini["Google Gemini API — gemini-3.8-flash, 3.5-flash-lite, gemini-embedding-001"]
-        Failover["Failover & Privacy — Groq llama-3.3-70b-versatile or Local Ollama qwen3:8b"]
+        Failover["Failover & Privacy — Groq openai/gpt-oss-120b or Local Ollama qwen3:8b"]
         ONNX["In-Process ONNX Reranker — MiniLM-L-6-v2 or BGE-Reranker-Base"]
         Langfuse["Langfuse v3/v4 Cloud — Filtered OpenTelemetry Traces & Spans"]
     end
@@ -511,15 +514,35 @@ CiteOps treats RAG quality as a versioned engineering contract backed by a **50-
 | **ONNX Reranker Stage** | `197.0` | `1046.2` | Local CPU cross-encoder (`Xenova/ms-marco-MiniLM-L-6-v2`) |
 | **LLM Generation Stage** | `3337.0` | `15930.0` | Answered cold queries only (`0 ms` on all Gate-1 abstentions) |
 
+#### 3. Live Production Cloud Benchmark (`https://citeops.vercel.app`, Vercel Services + Neon Free + Upstash Free)
+
+Executed end-to-end over public HTTPS against the live production deployment (`evals/run_benchmark.py --suite smoke --target https://citeops.vercel.app/api/citeops`, `0` Vercel runtime errors across all 24 cold + warm requests):
+
+| Metric | Live Cloud (`12` Stratified Cases) | SLO Target | Gate |
+| :--- | ---: | ---: | :---: |
+| **Context Recall@5** | `1.000` | `>= 0.850` | **PASS** |
+| **Faithfulness (DeepEval)** | `1.000` | `>= 0.900` | **PASS** |
+| **Answer Relevancy (DeepEval)** | `1.000` | `>= 0.850` | **PASS** |
+| **Citation Validity** | `100.0%` | `100.0%` | **PASS** |
+| **Abstention Accuracy** | `100.0%` | `100.0%` | **PASS** |
+| **Cross-Tenant Leakage (Neon `citeops_app` RLS)** | `0.0% (0/12)` | `0.0%` | **PASS** |
+| **Warm L1 Cache Hit Latency (Upstash `iad1`)** | **`5.0 ms` p50 / `5.4 ms` p95** | `< 50 ms` | **PASS** |
+| **Retrieval Stage (Neon PG 18.7 + `pgvector 0.8.7`)** | **`173.5 ms` p50 / `219.5 ms` p95** | — | — |
+| **ONNX Reranker Stage (Vercel Fluid CPU)** | `754.0 ms` p50 | — | — |
+| **Cold Query Total (Full Cloud RAG Miss)** | `4247.5 ms` p50 / `12234.2 ms` p95 | — | — |
+
+> [!NOTE]
+> Over remote HTTP, `run_benchmark.py` only receives truncated display `excerpt` strings on each citation rather than the full `chunk.contextual_content` sent to the LLM, so DeepEval's remote `ContextualRecallMetric` reports `0.648` vs. `1.000` in full-context `inprocess` mode (while Faithfulness and Answer Relevancy both score `1.000` live).
+
 ### Two-Tier GitHub Actions CI/CD Gates
 
 - **Tier-1 PR Gate ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)):** Runs on every push/PR to `main` and `dev`:
-  1. `backend-checks`: `ruff`, `mypy`, Postgres 17 + Redis 8 service containers, `citeops-migrate`, **46 unit & RLS integration tests**, and the **50-Q deterministic Recall@5 & `0%` leakage gate**.
+  1. `backend-checks`: `ruff`, `mypy`, Postgres 17 + Redis 8 service containers, `citeops-migrate`, **51 unit, RLS & serverless regression tests**, and the **50-Q deterministic Recall@5 & `0%` leakage gate**.
   2. `frontend-checks`: `tsc --noEmit`, ESLint, and production `next build`.
   3. `deepeval-smoke-gate`: Paced **12-Q stratified DeepEval suite** gating on Faithfulness `>= 0.90`, Answer Relevancy `>= 0.85`, Contextual Recall `>= 0.85`, Citation Validity `100%`, and Abstention `100%`.
 - **Tier-2 Nightly / Manual Release Gate ([`.github/workflows/eval_full.yml`](./.github/workflows/eval_full.yml)):** Runs nightly at `03:00 UTC` (or via `workflow_dispatch` against `inprocess` or any live API URL) executing the full **50-Q paced DeepEval benchmark** and publishing Markdown scorecards to `$GITHUB_STEP_SUMMARY` plus downloadable JSON/MD artifacts.
 
-### Backend Automated Test Suite (`46` Tests Across `13` Modules)
+### Backend Automated Test Suite (`51` Tests Across `13` Modules)
 
 | Test Module | Coverage |
 | :--- | :--- |
@@ -533,7 +556,7 @@ CiteOps treats RAG quality as a versioned engineering contract backed by a **50-
 | `test_ingest_idempotency.py` | SHA-256 `$0` re-embed deduplication, cross-tenant `404` delete guard, cascade chunk deletion |
 | `test_chunker.py` | PDF page tracking, Markdown page markers, atomic tables/code blocks, breadcrumbs, max-token ceiling |
 | `test_metrics.py` | RLS-isolated `/v1/metrics/summary` hit rates, abstention rate, and `PERCENTILE_CONT` latencies |
-| `test_audit_regressions.py` | Langfuse exception propagation (no double-yield), spoofed PDF rejection, L2→L1 cache backfill, path stripping, header hardening |
+| `test_audit_regressions.py` | Langfuse exception propagation (no double-yield), spoofed PDF rejection, L2→L1 backfill, path stripping, `/tmp` HF/Xet cache, Neon/Upstash env auto-mapping, 10s Gemini deadline floor, single-query `citeops_app` RLS role drop |
 | `test_schemas.py` | Strict `tenant_id` slug validation (SQLi/whitespace/uppercase rejection), schema roundtrips |
 | `test_health.py` | Healthy/degraded/unhealthy probe semantics and constant-time `X-Internal-API-Key` enforcement |
 
@@ -567,13 +590,13 @@ CiteOps/
 │   │   │   ├── adapters/                   # Vendor adapters (Postgres RLS/RRF, Gemini, Groq/Ollama, FastEmbed ONNX, Redis L1/L2, PyMuPDF)
 │   │   │   ├── api/v1/                     # REST endpoints (/query, /ingest, /documents, /metrics/summary, /health)
 │   │   │   ├── core/                       # Typed Settings, structlog JSON logging, Redis Lua rate limiter, Langfuse OTel tracer
-│   │   │   ├── db/                         # Async psycopg3 pool, tenant_transaction(), idempotent migrator & 001_init.sql
+│   │   │   ├── db/                         # Async psycopg3 pool, tenant_transaction() + RLS role drop, idempotent migrator & 001/002 SQL
 │   │   │   ├── domain/                     # Immutable dataclasses & 8 @runtime_checkable Protocol ports
 │   │   │   ├── schemas/                    # Strict Pydantic v2 API & LLM structured output contracts
 │   │   │   ├── services/                   # QueryOrchestrator, IngestionOrchestrator, StructureAwareChunker, CitationVerifierAndHydrator
 │   │   │   ├── cli.py                      # Windows-safe SelectorEventLoop Uvicorn launcher (`citeops-api`)
 │   │   │   └── main.py                     # FastAPI app factory, lifespan wiring, auth & security headers middleware
-│   │   ├── tests/                          # 46 unit, RLS isolation, RRF, cache, rate-limit, and audit regression tests
+│   │   ├── tests/                          # 51 unit, RLS isolation, RRF, cache, rate-limit, and audit/serverless regression tests
 │   │   ├── Dockerfile                      # Multi-stage uv slim Python 3.12 non-root image (--workers 1)
 │   │   └── pyproject.toml
 │   │
@@ -602,8 +625,10 @@ CiteOps/
 │
 ├── docker/postgres/init.sql                # Enables `vector` & `pgcrypto` extensions on container bootstrap
 ├── .github/workflows/
-│   ├── ci.yml                              # Tier-1 PR Gate (lint, types, 46 tests, 50-Q Recall@5, 12-Q DeepEval smoke)
+│   ├── ci.yml                              # Tier-1 PR Gate (lint, types, 51 tests, 50-Q Recall@5, 12-Q DeepEval smoke)
 │   └── eval_full.yml                       # Tier-2 Nightly / Manual 50-Q DeepEval scorecard & artifact publisher
+├── vercel.json                             # Vercel Services manifest (public Next.js frontend + private FastAPI backend binding)
+├── .vercelignore                           # Excludes local caches, tests, evals, and secrets from cloud uploads
 ├── docker-compose.yml                      # Boots PostgreSQL 17 (pgvector 0.8.6), Redis 8, API, and Web
 ├── .env.example                            # Documented environment template
 ├── Problem.md                              # Business context & problem statement
@@ -689,7 +714,7 @@ Once seeded, try these four scenarios in the UI (`http://localhost:3000`) to see
 uv run --directory apps/api ruff check app tests ../../scripts/seed_demo.py ../../evals
 uv run --directory apps/api mypy app tests
 
-# Backend unit, RLS isolation, hybrid RRF, semantic cache, Lua rate-limit & audit regression suite (46 tests)
+# Backend unit, RLS isolation, hybrid RRF, semantic cache, Lua rate-limit & regression suite (51 tests)
 uv run --directory apps/api pytest -v
 
 # Frontend TypeScript, ESLint & production build verification
@@ -733,7 +758,7 @@ uv run --directory apps/api python ../../evals/run_benchmark.py --suite full --t
 | `GEMINI_FALLBACK_MODEL` | `gemini-3.5-flash-lite` | Automatic failover & DeepEval judge model |
 | `GEMINI_THINKING_LEVEL` | `low` | Gemini reasoning budget (`low` \| `medium` \| `high`) |
 | `GROQ_API_KEY` | *(empty)* | Optional secondary failover key on Gemini `429` |
-| `GROQ_FALLBACK_MODEL` | `llama-3.3-70b-versatile` | Secondary failover model (context trimmed to `top_k <= 3`) |
+| `GROQ_FALLBACK_MODEL` | `openai/gpt-oss-120b` | Secondary failover model (context trimmed to `top_k <= 3`) |
 | `OLLAMA_BASE_URL` / `OLLAMA_MODEL` | `http://localhost:11434` / `qwen3:8b` | Local zero-egress privacy inference endpoint & model |
 | `EMBEDDING_PROVIDER` | `gemini` | Embedding engine (`gemini` \| `fastembed`) |
 | `EMBEDDING_MODEL` / `EMBEDDING_DIM` | `gemini-embedding-001` / `768` | Model name and Postgres `vector(N)` dimension |
@@ -749,23 +774,23 @@ uv run --directory apps/api python ../../evals/run_benchmark.py --suite full --t
 
 ## Free-Tier Cloud Topology & Memory Budget
 
-CiteOps is architected to deploy end-to-end at **`$0/month`** across free tiers while respecting strict container RAM limits:
+CiteOps runs live end-to-end at **`$0/month`** on [**https://citeops.vercel.app**](https://citeops.vercel.app) using **Vercel Services** (in Beta on all plans) with both services co-located in `iad1` alongside managed Postgres and Redis:
 
-| Layer | Local (`docker-compose.yml`) | `$0/month` Cloud Deployment |
+| Layer | Local (`docker-compose.yml`) | Live `$0/month` Cloud Deployment (`https://citeops.vercel.app`) |
 | :--- | :--- | :--- |
-| **Web Frontend (`apps/web`)** | `node:22-alpine` (`localhost:3000`) | **Vercel Hobby** (HTTPS CDN + Next.js BFF) |
-| **API Backend (`apps/api`)** | `python:3.12-slim` (`localhost:8000`) | **Render Free** (512 MB, `RERANKER_PROFILE=light`, `--workers 1`) *or* **HF Spaces Docker** (16 GB, `base`) |
-| **PostgreSQL 17 + pgvector** | `pgvector/pgvector:0.8.6-pg17` | **Neon Free** (PostgreSQL 17 + `pgvector`, Forced RLS) |
-| **Redis Cache & Rate Limit** | `redis:8-alpine` | **Upstash Redis Free** (TLS, portable L1/L2 without RediSearch) |
-| **LLM & Embeddings** | Google AI Studio Free (or local Ollama) | **Google AI Studio Free** (+ optional Groq failover) |
-| **Observability** | Langfuse Cloud (or zero-overhead no-op) | **Langfuse Cloud Hobby** (`is_langfuse_span` filtered OTel export) |
+| **Web Frontend (`apps/web`)** | `node:22-alpine` (`localhost:3000`) | **Vercel Hobby** (`frontend` service, Next.js 16 on Fluid Compute, BFF proxy) |
+| **API Backend (`apps/api`)** | `python:3.12-slim` (`localhost:8000`) | **Vercel Hobby Services** (`backend` service, FastAPI Python 3.12 on Fluid Compute, **private** behind Service Binding `CITEOPS_API_URL`, `2 GB` RAM / `300s` maxDuration / Large Functions; optional Render Free or HF Spaces Docker) |
+| **PostgreSQL + pgvector** | `pgvector/pgvector:0.8.6-pg17` | **Neon Free** (`iad1`, PostgreSQL 18.7 + `pgvector 0.8.7`, `5.0 ms` health ping, kernel-level RLS via `set_config('role', 'citeops_app', true)`) |
+| **Redis Cache & Rate Limit** | `redis:8-alpine` | **Upstash Redis Free** (`iad1`, `autoUpgrade=false`, TLS `rediss://`, `1.9 ms` ping, `5.0 ms` p50 L1 cache hits) |
+| **LLM & Embeddings** | Google AI Studio Free (or local Ollama) | **Google AI Studio Free** (`gemini-3.8-flash` → `gemini-3.5-flash-lite` → Groq `openai/gpt-oss-120b` failover) |
+| **Observability** | Langfuse Cloud (or zero-overhead no-op) | **Langfuse Cloud Hobby** (optional OTel export) + Vercel Runtime Logs (`0` errors verified) |
 
-**512 MB Container Memory Budget (`RERANKER_PROFILE=light`, `uvicorn --workers 1`):**
+**512 MB Container Memory Budget (`RERANKER_PROFILE=light`, `uvicorn --workers 1`, for optional self-hosted Render/Docker deploys):**
 - Python 3.12 + FastAPI + Uvicorn (single worker, no PyTorch): `~75 MB`
-- ONNX Runtime + `Xenova/ms-marco-MiniLM-L-6-v2` quantized weights & session buffers: `~180 MB`
+- ONNX Runtime + `Xenova/ms-marco-MiniLM-L-6-v2` quantized weights & session buffers (cached in `/tmp/fastembed_cache` on Vercel): `~180 MB`
 - `pymupdf4llm`, `psycopg3`, `redis`, `google-genai`, `langfuse`: `~65 MB`
 - Bounded working headroom (`asyncio.Semaphore(2)` rerank + NumPy L2 cache): `~60 MB`
-- **Steady-State Peak:** **`~380 MB` RSS** (comfortable safety margin beneath 512 MB limit).
+- **Steady-State Peak:** **`~380 MB` RSS** (fits both 512 MB container hosts and Vercel Hobby's 2 GB Fluid Compute ceiling with large headroom).
 
 ---
 
