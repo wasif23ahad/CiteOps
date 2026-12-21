@@ -43,12 +43,15 @@ export function getServerConfig(): { apiUrl: string; internalApiKey: string } {
     process.env.CITEOPS_API_URL ||
     fallback.CITEOPS_API_URL ||
     "http://localhost:8000"
-  ).replace(/\/+$/, "");
+  )
+    .trim()
+    .replace(/\/+$/, "");
 
-  const internalApiKey =
+  const internalApiKey = (
     process.env.CITEOPS_INTERNAL_API_KEY ||
     fallback.CITEOPS_INTERNAL_API_KEY ||
-    "";
+    ""
+  ).trim();
 
   return { apiUrl, internalApiKey };
 }

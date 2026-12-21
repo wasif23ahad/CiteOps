@@ -42,3 +42,7 @@ Thumbs.db
 evals/reports/*.json
 evals/reports/*.md
 .agents
+
+.vercel
+.env*
+!.env.example

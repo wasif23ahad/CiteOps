@@ -91,6 +91,9 @@ def _schema_to_domain(parsed: GroundedLLMOutputSchema) -> GroundedLLMResult:
     )
 
 
+_MIN_GEMINI_TIMEOUT_MS = 10_000
+
+
 class ResilientLLMRouter:
     """
     Free-tier resilient LLM router with bounded HTTP timeouts and per-model circuit breaker:
@@ -103,10 +106,11 @@ class ResilientLLMRouter:
         settings: Settings,
         *,
         cooldown_seconds: float = 300.0,
-        request_timeout_ms: int = 8_000,
+        request_timeout_ms: int = 15_000,
     ) -> None:
         self._settings = settings
         self._cooldown_seconds = cooldown_seconds
+        self._request_timeout_ms = max(request_timeout_ms, _MIN_GEMINI_TIMEOUT_MS)
         self._cooldown_until: dict[str, float] = {}
         self._http_client: httpx.AsyncClient | None = None
 
@@ -115,7 +119,7 @@ class ResilientLLMRouter:
             genai.Client(
                 api_key=settings.gemini_api_key,
                 http_options=types.HttpOptions(
-                    timeout=request_timeout_ms,
+                    timeout=self._request_timeout_ms,
                     retry_options=types.HttpRetryOptions(attempts=1),
                 ),
             )

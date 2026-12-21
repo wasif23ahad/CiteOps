@@ -2,11 +2,10 @@ import asyncio
 
 from redis.asyncio import Redis
 
+from app.core.config import resolve_redis_op_timeout_seconds
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
-
-_REDIS_OP_TIMEOUT_S = 0.4
 
 
 class CorpusVersionStore:
@@ -28,7 +27,7 @@ class CorpusVersionStore:
         if self._redis is None:
             return 1
         try:
-            async with asyncio.timeout(_REDIS_OP_TIMEOUT_S):
+            async with asyncio.timeout(resolve_redis_op_timeout_seconds()):
                 raw = await self._redis.get(self._key(tenant_id))
             if raw is None:
                 return 1
@@ -42,7 +41,7 @@ class CorpusVersionStore:
             return 1
         key = self._key(tenant_id)
         try:
-            async with asyncio.timeout(_REDIS_OP_TIMEOUT_S):
+            async with asyncio.timeout(resolve_redis_op_timeout_seconds()):
                 # Initialize unset key to 1 before INCR so v1 caches always invalidate to v2+
                 pipe = self._redis.pipeline(transaction=True)
                 pipe.set(key, "1", nx=True)

@@ -4,11 +4,14 @@ from typing import Annotated
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, status
 
 from app.adapters.parser_pymupdf import UnsupportedDocumentFormatError
+from app.core.config import is_vercel_runtime
 from app.domain.models import TENANT_ID_PATTERN, DocType
 from app.schemas.ingest import IngestResponse
 from app.services.ingestion import MAX_UPLOAD_BYTES, IngestionOrchestrator, PayloadTooLargeError
 
 router = APIRouter(tags=["ingestion"])
+
+_VERCEL_MAX_UPLOAD_BYTES = 4 * 1024 * 1024  # Below Vercel Functions' 4.5 MB request body cap
 
 
 def _get_orchestrator(request: Request) -> IngestionOrchestrator:
@@ -36,12 +39,14 @@ async def ingest_document(
     """Idempotently ingest a PDF or Markdown file into a tenant's isolated knowledge base."""
     orchestrator = _get_orchestrator(request)
 
+    max_upload_bytes = _VERCEL_MAX_UPLOAD_BYTES if is_vercel_runtime() else MAX_UPLOAD_BYTES
+
     # Bounded read prevents OOM-kills on oversized uploads before validation
-    file_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
-    if len(file_bytes) > MAX_UPLOAD_BYTES:
+    file_bytes = await file.read(max_upload_bytes + 1)
+    if len(file_bytes) > max_upload_bytes:
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail=f"File exceeds maximum size of {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.",
+            detail=f"File exceeds maximum size of {max_upload_bytes // (1024 * 1024)} MB.",
         )
 
     # Strip any client-supplied directory components before storing metadata

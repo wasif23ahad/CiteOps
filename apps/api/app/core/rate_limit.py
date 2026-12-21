@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from redis.asyncio import Redis
 
+from app.core.config import resolve_redis_op_timeout_seconds
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -100,7 +101,7 @@ class SlidingWindowRateLimiter:
         if self._redis is not None:
             try:
                 member = f"{now_ms}:{uuid.uuid4().hex[:8]}"
-                async with asyncio.timeout(0.35):
+                async with asyncio.timeout(resolve_redis_op_timeout_seconds()):
                     raw = await self._redis.eval(  # type: ignore[misc]
                         _SLIDING_WINDOW_LUA,
                         1,

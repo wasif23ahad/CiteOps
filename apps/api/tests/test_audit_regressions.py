@@ -10,9 +10,14 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from app.adapters.llm_router import LLMUnavailableError
+from app.adapters.llm_router import LLMUnavailableError, ResilientLLMRouter
 from app.adapters.parser_pymupdf import PyMuPDFDocumentParser, UnsupportedDocumentFormatError
-from app.core.config import Settings
+from app.core.config import (
+    Settings,
+    configure_serverless_cache_env,
+    resolve_fastembed_cache_dir,
+    resolve_redis_op_timeout_seconds,
+)
 from app.core.rate_limit import RateLimitDecision, RateLimitExceededError
 from app.core.telemetry import TelemetryTracer
 from app.domain.models import DocType, GroundedLLMResult, RerankedChunk, RetrievedChunk
@@ -287,3 +292,103 @@ def test_query_sanitizes_llm_unavailable_503_detail() -> None:
         assert resp.status_code == 503
         assert resp.headers["Retry-After"] == "10"
         assert "api.groq.com" not in resp.json()["detail"]
+
+
+def test_vercel_runtime_resolves_tmp_fastembed_cache_and_timeouts(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    for var in (
+        "VERCEL",
+        "FASTEMBED_CACHE_PATH",
+        "XDG_CACHE_HOME",
+        "HF_HOME",
+        "HF_HUB_CACHE",
+        "HF_XET_CACHE",
+        "HF_HUB_DISABLE_XET",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    assert resolve_fastembed_cache_dir() is None
+    assert resolve_redis_op_timeout_seconds() == 0.4
+
+    monkeypatch.setenv("VERCEL", "1")
+    assert resolve_fastembed_cache_dir() == "/tmp/fastembed_cache"
+    assert resolve_redis_op_timeout_seconds() == 1.5
+
+    custom_cache = str(tmp_path / "onnx_cache")
+    monkeypatch.setenv("FASTEMBED_CACHE_PATH", custom_cache)
+    assert resolve_fastembed_cache_dir() == custom_cache
+    configured = configure_serverless_cache_env()
+    assert configured == custom_cache
+    import os
+
+    assert os.environ["HF_HOME"].endswith("huggingface")
+    assert os.environ["HF_XET_CACHE"].endswith("xet")
+    assert os.environ["HF_HUB_DISABLE_XET"] == "1"
+
+
+def test_settings_auto_maps_neon_and_upstash_marketplace_env_vars(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for var in (
+        "DATABASE_URL",
+        "DATABASE_ADMIN_URL",
+        "POSTGRES_URL",
+        "DATABASE_URL_UNPOOLED",
+        "POSTGRES_URL_NON_POOLING",
+        "REDIS_URL",
+        "KV_URL",
+        "DB_POOL_MIN_SIZE",
+        "DB_POOL_MAX_SIZE",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("POSTGRES_URL", "postgresql://user:pw@ep-pooler.neon.tech/neondb")
+    monkeypatch.setenv("DATABASE_URL_UNPOOLED", "postgresql://user:pw@ep-direct.neon.tech/neondb")
+    monkeypatch.setenv("KV_URL", "rediss://default:secret@us1-example.upstash.io:6379")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    assert settings.database_url == "postgresql://user:pw@ep-pooler.neon.tech/neondb"
+    assert settings.database_admin_url == "postgresql://user:pw@ep-direct.neon.tech/neondb"
+    assert settings.redis_url == "rediss://default:secret@us1-example.upstash.io:6379"
+    assert settings.db_pool_min_size == 1
+    assert settings.db_pool_max_size == 5
+    assert settings.fastembed_cache_dir == "/tmp/fastembed_cache"
+
+
+def test_ingest_enforces_4mb_cap_on_vercel_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("FASTEMBED_CACHE_PATH", str(tmp_path / "vercel_cache"))
+    for var in ("XDG_CACHE_HOME", "HF_HOME", "HF_HUB_CACHE", "HF_XET_CACHE", "HF_HUB_DISABLE_XET"):
+        monkeypatch.delenv(var, raising=False)
+    settings = Settings(app_env="test", citeops_internal_api_key="")
+    app = create_app(settings)
+
+    class _NoopIngestion:
+        async def ingest(self, **kwargs: Any) -> dict[str, Any]:
+            raise AssertionError("Should reject >4 MB upload on Vercel before ingestion")
+
+    with TestClient(app) as client:
+        app.state.ingestion_orchestrator = _NoopIngestion()
+        payload_over_4mb = b"a" * (4 * 1024 * 1024 + 64)
+        resp = client.post(
+            "/v1/ingest",
+            data={"tenant_id": "acme-corp", "doc_type": "runbook", "version": "v1.0"},
+            files={"file": ("large.md", payload_over_4mb, "text/markdown")},
+        )
+        assert resp.status_code == 413
+        assert "4 MB" in resp.json()["detail"]
+
+
+def test_llm_router_enforces_gemini_minimum_10s_deadline() -> None:
+    """Gemini API rejects deadlines < 10s with 400 INVALID_ARGUMENT."""
+    settings = Settings(app_env="test", gemini_api_key="")
+    default_router = ResilientLLMRouter(settings)
+    assert default_router._request_timeout_ms >= 10_000
+
+    clamped_router = ResilientLLMRouter(settings, request_timeout_ms=5_000)
+    assert clamped_router._request_timeout_ms == 10_000

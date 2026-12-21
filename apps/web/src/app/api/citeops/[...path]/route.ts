@@ -2,12 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { getServerConfig } from "@/lib/server-env";
 
-export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 120;
 
-const UPSTREAM_TIMEOUT_MS = 45_000;
+const UPSTREAM_TIMEOUT_MS = 110_000;
 const MAX_JSON_BODY_BYTES = 128 * 1024; // 128 KB
-const MAX_INGEST_BODY_BYTES = 26 * 1024 * 1024; // 26 MB (25 MB file + multipart overhead)
+const MAX_INGEST_BODY_BYTES = process.env.VERCEL
+  ? 4 * 1024 * 1024 // Stay cleanly beneath Vercel Functions' 4.5 MB request body ceiling
+  : 26 * 1024 * 1024; // 26 MB (25 MB file + multipart overhead) locally / Docker
 
 const UUID_SEGMENT_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
