@@ -534,6 +534,17 @@ async def execute_query_with_context_retry(
     raise RuntimeError("Unreachable retry exhaustion in execute_query_with_context_retry")
 
 
+def resolve_eval_judge_model(settings: Settings) -> str:
+    """Select the fastest free-tier-safe Gemini judge model (prefers Flash-Lite)."""
+    explicit = os.getenv("EVAL_JUDGE_MODEL", "").strip()
+    if explicit:
+        return explicit
+    for candidate in (settings.gemini_primary_model, settings.gemini_fallback_model):
+        if "lite" in candidate.lower():
+            return candidate
+    return settings.gemini_primary_model
+
+
 def build_paced_gemini_judge(
     *,
     settings: Settings,
@@ -542,14 +553,14 @@ def build_paced_gemini_judge(
     rpm_gate: SlidingWindowRPMGate | None = None,
 ) -> Any:
     """
-    Build a free-tier-safe DeepEval `GeminiModel` pointing at `settings.gemini_fallback_model`
-    (`gemini-3.5-flash-lite`) with bounded concurrency, shared RPM pacing, and 429 retryDelay.
+    Build a free-tier-safe DeepEval `GeminiModel` (preferring Flash-Lite) with
+    bounded concurrency, shared RPM pacing, and 429 retryDelay handling.
     """
     os.environ.setdefault("DEEPEVAL_TELEMETRY_OPT_OUT", "YES")
     from deepeval.models import GeminiModel
     from google.genai import types as genai_types
 
-    judge_model_name = settings.gemini_fallback_model
+    judge_model_name = resolve_eval_judge_model(settings)
     shared_gate = rpm_gate or SlidingWindowRPMGate(
         rpm_budget=int(os.getenv("EVAL_RPM_BUDGET", "13")),
         min_spacing_seconds=max(0.25, delay_seconds),

@@ -13,7 +13,10 @@ class MetricsSummaryResponse(BaseModel):
     p50_latency_ms: float | None = None
     p95_latency_ms: float | None = None
     p95_cache_hit_ms: float | None = None
+    p95_exact_cache_hit_ms: float | None = None
+    p95_semantic_cache_hit_ms: float | None = None
     p95_cache_miss_ms: float | None = None
     active_llm_model: str
+    last_llm_model: str | None = None
     active_reranker_model: str
     reranker_profile: str

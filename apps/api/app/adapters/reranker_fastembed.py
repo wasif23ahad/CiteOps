@@ -13,6 +13,44 @@ logger = get_logger(__name__)
 # Matches structured technical codes like ERR_SIG_4092, ERR_GLOBEX_9901, RB-WH-204, HTTP_429
 _EXACT_CODE_RE = re.compile(r"\b[A-Z]{2,}[_-][A-Z0-9_-]*\d+[A-Z0-9_-]*\b")
 _EXACT_CODE_FLOOR_SCORE = 0.78
+_MAX_CHUNKS_PER_DOC = 2
+_DIVERSITY_MIN_SCORE = 0.15
+
+
+def _select_diverse_top_k(
+    scored: Sequence[RerankedChunk],
+    top_k: int,
+    *,
+    max_per_doc: int = _MAX_CHUNKS_PER_DOC,
+    min_diversity_score: float = _DIVERSITY_MIN_SCORE,
+) -> list[RerankedChunk]:
+    """
+    Prevent one document from crowding out secondary documents in multi-hop queries.
+
+    Pass 1 picks up to `max_per_doc` chunks per document when other documents meet
+    `min_diversity_score`; Pass 2 fills any remaining slots with highest-scoring overflow
+    chunks so single-document precision is never sacrificed.
+    """
+    selected: list[RerankedChunk] = []
+    overflow: list[RerankedChunk] = []
+    doc_counts: dict[Any, int] = {}
+
+    for item in scored:
+        doc_id = item.chunk.document_id
+        count = doc_counts.get(doc_id, 0)
+        if count < max_per_doc and (not selected or item.rerank_score >= min_diversity_score):
+            selected.append(item)
+            doc_counts[doc_id] = count + 1
+            if len(selected) == top_k:
+                return selected
+        else:
+            overflow.append(item)
+
+    for item in overflow:
+        if len(selected) == top_k:
+            break
+        selected.append(item)
+    return selected
 
 
 def sigmoid(logit: float) -> float:
@@ -124,4 +162,4 @@ class FastEmbedReranker:
             )
 
         scored.sort(key=lambda item: (item.rerank_score, item.chunk.rrf_score), reverse=True)
-        return scored[:top_k]
+        return _select_diverse_top_k(scored, top_k)

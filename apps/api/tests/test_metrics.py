@@ -122,6 +122,9 @@ async def test_metrics_summary_computes_rls_isolated_hit_rate_and_percentiles() 
             assert body_a["cache_hit_rate"] == 0.5
             assert body_a["abstention_rate"] == 0.25
             assert body_a["p95_cache_hit_ms"] < 50.0
+            assert body_a["p95_exact_cache_hit_ms"] == 12.0
+            assert body_a["p95_semantic_cache_hit_ms"] == 28.0
+            assert body_a["last_llm_model"] == "gemini-3.8-flash"
             assert body_a["p95_cache_miss_ms"] <= 1000.0
 
             resp_b = await client.get(

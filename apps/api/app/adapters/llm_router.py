@@ -7,8 +7,9 @@ import httpx
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
+from redis.asyncio import Redis
 
-from app.core.config import Settings
+from app.core.config import Settings, resolve_redis_op_timeout_seconds
 from app.core.logging import get_logger
 from app.domain.models import GroundedLLMResult, LLMUsedPassage, RerankedChunk
 from app.schemas.query import GroundedLLMOutputSchema
@@ -105,10 +106,12 @@ class ResilientLLMRouter:
         self,
         settings: Settings,
         *,
+        redis_client: Redis | None = None,
         cooldown_seconds: float = 300.0,
         request_timeout_ms: int = 15_000,
     ) -> None:
         self._settings = settings
+        self._redis = redis_client
         self._cooldown_seconds = cooldown_seconds
         self._request_timeout_ms = max(request_timeout_ms, _MIN_GEMINI_TIMEOUT_MS)
         self._cooldown_until: dict[str, float] = {}
@@ -137,11 +140,51 @@ class ResilientLLMRouter:
             await self._http_client.aclose()
             self._http_client = None
 
-    def _is_in_cooldown(self, model_name: str) -> bool:
+    @staticmethod
+    def _cb_key(model_name: str) -> str:
+        return f"cb:llm:{model_name}"
+
+    async def _is_in_cooldown(self, model_name: str) -> bool:
+        if self._redis is not None:
+            try:
+                async with asyncio.timeout(resolve_redis_op_timeout_seconds()):
+                    ttl = await self._redis.ttl(self._cb_key(model_name))
+                if ttl and int(ttl) > 0:
+                    self._cooldown_until[model_name] = time.monotonic() + float(ttl)
+                    return True
+                self._cooldown_until.pop(model_name, None)
+                return False
+            except Exception as exc:
+                logger.warning("llm_circuit_redis_read_failed", model=model_name, error=str(exc))
         return time.monotonic() < self._cooldown_until.get(model_name, 0.0)
 
-    def _trip_circuit(self, model_name: str) -> None:
+    async def _trip_circuit(self, model_name: str) -> None:
         self._cooldown_until[model_name] = time.monotonic() + self._cooldown_seconds
+        if self._redis is None:
+            return
+        try:
+            async with asyncio.timeout(resolve_redis_op_timeout_seconds()):
+                await self._redis.set(
+                    self._cb_key(model_name),
+                    b"1",
+                    ex=max(1, int(self._cooldown_seconds)),
+                )
+        except Exception as exc:
+            logger.warning("llm_circuit_redis_write_failed", model=model_name, error=str(exc))
+
+    async def _reset_circuit(self, model_name: str) -> None:
+        self._cooldown_until.pop(model_name, None)
+        if self._redis is None:
+            return
+        try:
+            async with asyncio.timeout(resolve_redis_op_timeout_seconds()):
+                await self._redis.delete(self._cb_key(model_name))
+        except Exception:
+            pass
+
+    @staticmethod
+    def _supports_thinking(model_name: str) -> bool:
+        return "lite" not in model_name.lower()
 
     async def generate(
         self,
@@ -166,13 +209,26 @@ class ResilientLLMRouter:
 
         errors: list[str] = []
 
-        # 1. Gemini Primary -> Fallback chain with circuit-breaker fast skip
+        # 1. Gemini Primary -> Fallback chain with Redis-backed circuit-breaker fast skip
         if self._gemini_client is not None:
-            candidates: list[tuple[str, bool]] = [(self._settings.gemini_primary_model, True)]
+            candidates: list[tuple[str, bool]] = [
+                (
+                    self._settings.gemini_primary_model,
+                    self._supports_thinking(self._settings.gemini_primary_model),
+                )
+            ]
             if self._settings.gemini_fallback_model != self._settings.gemini_primary_model:
-                candidates.append((self._settings.gemini_fallback_model, False))
-            # Try non-cooled-down models first; if all are in cooldown, probe them anyway
-            ordered = [c for c in candidates if not self._is_in_cooldown(c[0])] or candidates
+                candidates.append(
+                    (
+                        self._settings.gemini_fallback_model,
+                        self._supports_thinking(self._settings.gemini_fallback_model),
+                    )
+                )
+            available: list[tuple[str, bool]] = []
+            for cand in candidates:
+                if not await self._is_in_cooldown(cand[0]):
+                    available.append(cand)
+            ordered = available or candidates
             for model_name, use_thinking in ordered:
                 try:
                     result = await self._call_gemini(
@@ -181,19 +237,18 @@ class ResilientLLMRouter:
                         passages=passages,
                         use_thinking=use_thinking,
                     )
-                    self._cooldown_until.pop(model_name, None)
+                    await self._reset_circuit(model_name)
                     return result, model_name
                 except Exception as exc:
-                    if _is_transient_capacity_error(exc):
-                        self._trip_circuit(model_name)
+                    is_transient = _is_transient_capacity_error(exc)
+                    if is_transient:
+                        await self._trip_circuit(model_name)
                     err_msg = f"{model_name}: {type(exc).__name__}({exc})"
                     errors.append(err_msg)
                     logger.warning(
                         "llm_provider_failover",
                         failed_model=model_name,
-                        cooldown_s=self._cooldown_seconds
-                        if _is_transient_capacity_error(exc)
-                        else 0,
+                        cooldown_s=self._cooldown_seconds if is_transient else 0,
                         error=str(exc),
                     )
 

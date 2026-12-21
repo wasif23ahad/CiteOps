@@ -98,7 +98,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
             cpu_semaphore=cpu_semaphore,
             cache_dir=settings.fastembed_cache_dir,
         )
-        llm_router = ResilientLLMRouter(settings)
+        llm_router = ResilientLLMRouter(settings, redis_client=redis_client)
         verifier = CitationVerifierAndHydrator()
 
         app.state.document_repo = doc_repo

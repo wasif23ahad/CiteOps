@@ -75,3 +75,43 @@ async def test_reranker_boosts_verbatim_alphanumeric_code_identifier_matches() -
     assert "ERR_GLOBEX_9901" in ranked[0].chunk.content
     assert ranked[0].rerank_score >= 0.75
     assert ranked[1].rerank_score < 0.05
+
+
+@pytest.mark.asyncio
+async def test_reranker_enforces_per_document_diversity_for_multi_hop_queries() -> None:
+    """Three chunks from Doc A should not crowd out a relevant chunk from Doc B in top-3."""
+    reranker = FastEmbedReranker(model_name="fake-cross-encoder")
+    doc_a = uuid.uuid4()
+    doc_b = uuid.uuid4()
+
+    class _MultiHopEncoder:
+        def rerank(self, query: str, documents: list[str]) -> list[float]:
+            # Doc A has 3 slightly higher logits; Doc B has a relevant 4th chunk (>0.15 sigmoid)
+            return [3.0, 2.5, 2.0, 1.2]
+
+    reranker._encoder = _MultiHopEncoder()  # noqa: SLF001
+
+    def _doc_chunk(doc_id: uuid.UUID, title: str, text: str) -> RetrievedChunk:
+        return RetrievedChunk(
+            chunk_id=uuid.uuid4(),
+            document_id=doc_id,
+            doc_title=title,
+            doc_type="runbook",
+            version="v1.0",
+            page_number=1,
+            section_path="S1",
+            content=text,
+            contextual_content=text,
+            rrf_score=0.02,
+        )
+
+    candidates = [
+        _doc_chunk(doc_a, "Runbook", "Step 1"),
+        _doc_chunk(doc_a, "Runbook", "Step 2"),
+        _doc_chunk(doc_a, "Runbook", "Step 3"),
+        _doc_chunk(doc_b, "Enterprise SLA", "Sev-1 15 minute response SLA"),
+    ]
+    top3 = await reranker.rerank("rollback and Sev-1 SLA", candidates, top_k=3)
+    titles = [item.chunk.doc_title for item in top3]
+    assert titles.count("Runbook") == 2
+    assert "Enterprise SLA" in titles

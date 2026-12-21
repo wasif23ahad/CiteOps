@@ -58,29 +58,42 @@ export default function MetricsPage() {
   const missPct = totalQ > 0 ? (coldMisses / totalQ) * 100 : 0;
 
   // Derived latency scale for horizontal comparison chart
+  const exactHitP95 = data?.p95_exact_cache_hit_ms ?? data?.p95_cache_hit_ms ?? null;
+  const semanticHitP95 = data?.p95_semantic_cache_hit_ms ?? null;
   const latencyScaleMax = Math.max(
     100,
     data?.p95_cache_miss_ms ?? 0,
     data?.p95_latency_ms ?? 0,
     data?.p50_latency_ms ?? 0,
-    data?.p95_cache_hit_ms ?? 0
+    exactHitP95 ?? 0,
+    semanticHitP95 ?? 0
   );
 
   const latencyBars = data
     ? [
         {
-          label: "Cache hit p95 (L1 + L2)",
-          value: data.p95_cache_hit_ms,
+          label: "L1 exact cache p95",
+          value: exactHitP95,
           accent: "bg-status-verified",
           note:
-            data.p95_cache_hit_ms !== null && data.p95_cache_hit_ms < 50
+            exactHitP95 !== null && exactHitP95 < 50
               ? "Within 50 ms SLO"
               : "Target < 50 ms",
         },
+        ...(semanticHitP95 !== null
+          ? [
+              {
+                label: "L2 semantic cache p95",
+                value: semanticHitP95,
+                accent: "bg-status-info",
+                note: "Embed + cosine vector match",
+              },
+            ]
+          : []),
         {
           label: "Overall median (p50)",
           value: data.p50_latency_ms,
-          accent: "bg-status-info",
+          accent: "bg-ledger-ink-tertiary",
           note: "All queries combined",
         },
         {
@@ -251,7 +264,7 @@ export default function MetricsPage() {
                   Latency percentiles
                 </h2>
                 <span className="font-mono text-[11px] text-ledger-ink-muted">
-                  Cache-hit SLO &lt; 50 ms
+                  L1 cache-hit SLO &lt; 50 ms
                 </span>
               </div>
 
@@ -302,6 +315,14 @@ export default function MetricsPage() {
                     {data.active_llm_model}
                   </dd>
                 </div>
+                {data.last_llm_model && (
+                  <div className="flex items-center justify-between gap-3 py-3">
+                    <dt className="text-ledger-ink-tertiary">Last served by</dt>
+                    <dd className="truncate font-mono font-medium text-ledger-ink">
+                      {data.last_llm_model}
+                    </dd>
+                  </div>
+                )}
                 <div className="flex items-center justify-between gap-3 py-3">
                   <dt className="text-ledger-ink-tertiary">Reranker model</dt>
                   <dd className="truncate font-mono font-medium text-ledger-ink">

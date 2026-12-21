@@ -17,6 +17,31 @@ interface AnswerCardProps {
   onRetryAllCategories?: (queryText: string) => void;
 }
 
+function renderInlineFormatting(text: string, keyPrefix: string) {
+  // Safely tokenize inline `code` and **bold** spans without raw HTML injection
+  const tokens = text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g);
+  return tokens.map((token, i) => {
+    if (token.startsWith("`") && token.endsWith("`") && token.length > 2) {
+      return (
+        <code
+          key={`${keyPrefix}-c-${i}`}
+          className="rounded border border-ledger-hairline bg-ledger-inset px-1.5 py-0.5 font-mono text-[0.87em] text-ledger-ink"
+        >
+          {token.slice(1, -1)}
+        </code>
+      );
+    }
+    if (token.startsWith("**") && token.endsWith("**") && token.length > 4) {
+      return (
+        <strong key={`${keyPrefix}-b-${i}`} className="font-semibold text-ledger-ink">
+          {token.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <span key={`${keyPrefix}-t-${i}`}>{token}</span>;
+  });
+}
+
 function renderTokenizedAnswer(
   answer: string,
   citations: CitationItem[],
@@ -31,7 +56,7 @@ function renderTokenizedAnswer(
   return parts.map((segment, idx) => {
     const match = /^\[(\d+)\]$/.exec(segment);
     if (!match) {
-      return <span key={idx}>{segment}</span>;
+      return <span key={idx}>{renderInlineFormatting(segment, String(idx))}</span>;
     }
     const citationNum = Number.parseInt(match[1], 10);
     const matchedCitation = citationMap.get(citationNum);

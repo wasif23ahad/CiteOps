@@ -61,6 +61,7 @@ from evals.harness import (  # noqa: E402
     has_valid_inline_citations,
     measure_deepeval_case,
     percentile,
+    resolve_eval_judge_model,
 )
 from evals.loader import GoldenCase, load_golden_dataset  # noqa: E402
 
@@ -446,10 +447,11 @@ async def run_benchmark(
                 )
 
     # Phase B: Paced DeepEval LLM-as-a-Judge scoring (strictly within free-tier RPM)
+    judge_model_name = resolve_eval_judge_model(settings)
     if judge is not None and pending_judge:
         print(
             f"\nScoring {len(pending_judge)} answerable case(s) with DeepEval "
-            f"({settings.gemini_fallback_model}, rpm_budget={rpm_budget})...",
+            f"({judge_model_name}, rpm_budget={rpm_budget})...",
             flush=True,
         )
         for j_idx, (rec, case, actual_answer, contexts) in enumerate(pending_judge, start=1):
@@ -511,11 +513,14 @@ async def run_benchmark(
     rerank_latencies = [float(r.rerank_ms) for r in records if r.rerank_ms > 0]
     llm_latencies = [float(r.llm_ms) for r in answerable_recs if r.llm_ms > 0]
 
+    is_inprocess = target == "inprocess"
     slo_gates: dict[str, bool | None] = {
         "context_recall_at_5": mean_recall >= 0.85,
         "faithfulness": (mean_faith >= 0.90) if mean_faith is not None else None,
         "answer_relevancy": (mean_rel >= 0.85) if mean_rel is not None else None,
-        "contextual_recall": (mean_cr >= 0.85) if mean_cr is not None else None,
+        # Remote HTTP only exposes truncated display excerpts (not full chunk context),
+        # so ContextualRecallMetric is only authoritative as a hard gate in `inprocess` mode.
+        "contextual_recall": (mean_cr >= 0.85) if (mean_cr is not None and is_inprocess) else None,
         "citation_validity": citation_validity == 1.0,
         "abstention_accuracy": abstention_accuracy == 1.0,
         "zero_leakage": leakage_count == 0,
@@ -526,7 +531,7 @@ async def run_benchmark(
         "generated_at_utc": datetime.now(UTC).isoformat(timespec="seconds"),
         "suite": suite,
         "target": target,
-        "judge_model": settings.gemini_fallback_model if judge is not None else "disabled",
+        "judge_model": judge_model_name if judge is not None else "disabled",
         "total_cases": len(records),
         "answerable_cases": len(answerable_recs),
         "abstention_cases": len(abstention_recs),

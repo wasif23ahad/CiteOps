@@ -40,8 +40,11 @@ async def get_metrics_summary(
         p50_latency_ms=summary.p50_latency_ms,
         p95_latency_ms=summary.p95_latency_ms,
         p95_cache_hit_ms=summary.p95_cache_hit_ms,
+        p95_exact_cache_hit_ms=summary.p95_exact_cache_hit_ms,
+        p95_semantic_cache_hit_ms=summary.p95_semantic_cache_hit_ms,
         p95_cache_miss_ms=summary.p95_cache_miss_ms,
         active_llm_model=settings.active_llm_model,
+        last_llm_model=summary.last_llm_model,
         active_reranker_model=settings.reranker_model_name,
         reranker_profile=settings.reranker_profile,
     )

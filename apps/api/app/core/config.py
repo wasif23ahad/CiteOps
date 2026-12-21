@@ -93,8 +93,8 @@ class Settings(BaseSettings):
     # LLM Routing (Free Tier Primary + Fallback + Local Privacy Mode)
     llm_provider: Literal["gemini", "ollama"] = "gemini"
     gemini_api_key: str = ""
-    gemini_primary_model: str = "gemini-3.8-flash"
-    gemini_fallback_model: str = "gemini-3.5-flash-lite"
+    gemini_primary_model: str = "gemini-3.5-flash-lite"
+    gemini_fallback_model: str = "gemini-3.8-flash"
     gemini_thinking_level: Literal["low", "medium", "high"] = "low"
 
     groq_api_key: str = ""

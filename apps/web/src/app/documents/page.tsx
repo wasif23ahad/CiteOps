@@ -290,18 +290,18 @@ export default function DocumentsPage() {
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-3.5">
+                      <td className="whitespace-nowrap px-4 py-3.5">
                         <span className="inline-flex rounded-md border border-ledger-hairline bg-ledger-inset px-2 py-0.5 text-[11px] font-medium text-ledger-ink-secondary">
                           {DOC_TYPE_LABELS[doc.doc_type]}
                         </span>
                       </td>
-                      <td className="px-4 py-3.5 font-mono text-ledger-ink-secondary">
+                      <td className="whitespace-nowrap px-4 py-3.5 font-mono text-ledger-ink-secondary">
                         {doc.version}
                       </td>
-                      <td className="px-4 py-3.5 font-mono tabular-nums text-ledger-ink-secondary">
+                      <td className="whitespace-nowrap px-4 py-3.5 font-mono tabular-nums text-ledger-ink-secondary">
                         {doc.page_count}p / {doc.chunk_count}c
                       </td>
-                      <td className="px-4 py-3.5">
+                      <td className="whitespace-nowrap px-4 py-3.5">
                         <button
                           type="button"
                           onClick={() => handleCopyHash(doc.id, doc.content_hash)}
@@ -321,7 +321,7 @@ export default function DocumentsPage() {
                           )}
                         </button>
                       </td>
-                      <td className="px-4 py-3.5 font-mono text-[11px] text-ledger-ink-tertiary">
+                      <td className="whitespace-nowrap px-4 py-3.5 font-mono text-[11px] text-ledger-ink-tertiary">
                         {doc.embedding_model} ({doc.embedding_dim}d)
                       </td>
                       <td className="px-4 py-3.5 text-right">

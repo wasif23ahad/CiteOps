@@ -73,11 +73,22 @@ class PostgresAuditRepository:
                         PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY latency_ms)
                             FILTER (WHERE cache_hit = true) AS p95_hit_ms,
                         PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY latency_ms)
-                            FILTER (WHERE cache_hit = false) AS p95_miss_ms
+                            FILTER (WHERE cache_hit = false) AS p95_miss_ms,
+                        PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY latency_ms)
+                            FILTER (WHERE cache_tier = 'exact') AS p95_exact_hit_ms,
+                        PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY latency_ms)
+                            FILTER (WHERE cache_tier = 'semantic') AS p95_semantic_hit_ms,
+                        (
+                            SELECT model
+                            FROM query_audit_logs
+                            WHERE tenant_id = %s AND model NOT LIKE 'none%%'
+                            ORDER BY created_at DESC
+                            LIMIT 1
+                        ) AS last_llm_model
                     FROM query_audit_logs
                     WHERE tenant_id = %s
                     """,
-                    (tenant_id,),
+                    (tenant_id, tenant_id),
                 )
                 row = await cur.fetchone()
 
@@ -93,6 +104,9 @@ class PostgresAuditRepository:
                 p95_latency_ms=None,
                 p95_cache_hit_ms=None,
                 p95_cache_miss_ms=None,
+                p95_exact_cache_hit_ms=None,
+                p95_semantic_cache_hit_ms=None,
+                last_llm_model=None,
             )
 
         total, exact_hits, semantic_hits, abstentions = (
@@ -112,4 +126,7 @@ class PostgresAuditRepository:
             p95_latency_ms=round(float(row[5]), 2) if row[5] is not None else None,
             p95_cache_hit_ms=round(float(row[6]), 2) if row[6] is not None else None,
             p95_cache_miss_ms=round(float(row[7]), 2) if row[7] is not None else None,
+            p95_exact_cache_hit_ms=round(float(row[8]), 2) if row[8] is not None else None,
+            p95_semantic_cache_hit_ms=round(float(row[9]), 2) if row[9] is not None else None,
+            last_llm_model=str(row[10]) if row[10] else None,
         )

@@ -119,3 +119,6 @@ class TenantMetricsSummary:
     p95_latency_ms: float | None
     p95_cache_hit_ms: float | None
     p95_cache_miss_ms: float | None
+    p95_exact_cache_hit_ms: float | None = None
+    p95_semantic_cache_hit_ms: float | None = None
+    last_llm_model: str | None = None

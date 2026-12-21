@@ -433,3 +433,37 @@ async def test_tenant_transaction_drops_to_citeops_app_role_when_enabled() -> No
     assert len(executed) == 1
     assert "set_config('role'" not in executed[0][0]
     assert executed[0][1] == ("globex-io",)
+
+
+@pytest.mark.asyncio
+async def test_llm_router_shares_circuit_breaker_cooldown_via_redis() -> None:
+    """When one serverless instance trips a model circuit in Redis, another skips it immediately."""
+
+    class _FakeRedis:
+        def __init__(self) -> None:
+            self.store: dict[str, int] = {}
+
+        async def set(self, key: str, value: bytes, ex: int = 300) -> bool:
+            self.store[key] = ex
+            return True
+
+        async def ttl(self, key: str) -> int:
+            return self.store.get(key, -2)
+
+        async def delete(self, key: str) -> int:
+            return 1 if self.store.pop(key, None) is not None else 0
+
+    shared_redis = _FakeRedis()
+    settings = Settings(app_env="test", gemini_api_key="")
+    router_instance_a = ResilientLLMRouter(
+        settings, redis_client=shared_redis, cooldown_seconds=180.0  # type: ignore[arg-type]
+    )
+    router_instance_b = ResilientLLMRouter(
+        settings, redis_client=shared_redis, cooldown_seconds=180.0  # type: ignore[arg-type]
+    )
+
+    assert await router_instance_b._is_in_cooldown("gemini-3.8-flash") is False
+    await router_instance_a._trip_circuit("gemini-3.8-flash")
+    assert await router_instance_b._is_in_cooldown("gemini-3.8-flash") is True
+    await router_instance_b._reset_circuit("gemini-3.8-flash")
+    assert await router_instance_a._is_in_cooldown("gemini-3.8-flash") is False

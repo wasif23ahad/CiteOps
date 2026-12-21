@@ -100,8 +100,11 @@ export interface MetricsSummaryResponse {
   p50_latency_ms: number | null;
   p95_latency_ms: number | null;
   p95_cache_hit_ms: number | null;
+  p95_exact_cache_hit_ms?: number | null;
+  p95_semantic_cache_hit_ms?: number | null;
   p95_cache_miss_ms: number | null;
   active_llm_model: string;
+  last_llm_model?: string | null;
   active_reranker_model: string;
   reranker_profile: string;
 }
