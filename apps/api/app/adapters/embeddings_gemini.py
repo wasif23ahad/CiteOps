@@ -12,7 +12,7 @@ from tenacity import (
     wait_exponential_jitter,
 )
 
-from app.core.config import Settings
+from app.core.config import Settings, configure_serverless_cache_env
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -135,12 +135,17 @@ class FastEmbedEmbeddingAdapter:
         *,
         model_name: str = "nomic-ai/nomic-embed-text-v1.5",
         dimensions: int = 768,
+        cache_dir: str | None = None,
     ) -> None:
+        resolved_cache = configure_serverless_cache_env(cache_dir)
         from fastembed import TextEmbedding
 
         self._model_name = model_name
         self._dimensions = dimensions
-        self._encoder = TextEmbedding(model_name=model_name)
+        if resolved_cache:
+            self._encoder = TextEmbedding(model_name=model_name, cache_dir=resolved_cache)
+        else:
+            self._encoder = TextEmbedding(model_name=model_name)
 
     @property
     def model_name(self) -> str:
@@ -182,6 +187,7 @@ def create_embedding_adapter(
         return FastEmbedEmbeddingAdapter(
             model_name=model,
             dimensions=settings.embedding_dim,
+            cache_dir=settings.fastembed_cache_dir,
         )
     return GeminiEmbeddingAdapter(
         api_key=settings.gemini_api_key,

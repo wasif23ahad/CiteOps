@@ -23,7 +23,7 @@ async def _check_postgres(
 
     started = time.perf_counter()
     try:
-        async with asyncio.timeout(2.5):
+        async with asyncio.timeout(8.0):
             async with pool.connection() as conn:
                 async with conn.cursor() as cur:
                     await cur.execute("SELECT current_setting('server_version')")
@@ -64,7 +64,7 @@ async def _check_redis(redis_client: Redis | None) -> DependencyCheck:
 
     started = time.perf_counter()
     try:
-        async with asyncio.timeout(2.0):
+        async with asyncio.timeout(3.0):
             pong = await redis_client.ping()
         elapsed = round((time.perf_counter() - started) * 1000, 2)
         if pong:

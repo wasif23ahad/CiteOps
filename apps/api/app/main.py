@@ -25,7 +25,7 @@ from app.api.v1.health import router as health_router
 from app.api.v1.ingest import router as ingest_router
 from app.api.v1.metrics import router as metrics_router
 from app.api.v1.query import router as query_router
-from app.core.config import Settings, get_settings
+from app.core.config import Settings, configure_serverless_cache_env, get_settings
 from app.core.logging import configure_logging, get_logger, request_id_ctx
 from app.core.rate_limit import SlidingWindowRateLimiter
 from app.core.telemetry import TelemetryTracer
@@ -61,8 +61,8 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
             redis_client = Redis.from_url(
                 settings.redis_url,
                 decode_responses=False,
-                socket_connect_timeout=2.0,
-                socket_timeout=2.0,
+                socket_connect_timeout=3.0,
+                socket_timeout=3.0,
             )
         except Exception as exc:
             logger.warning("redis_init_warning", error=str(exc))
@@ -96,6 +96,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         reranker = FastEmbedReranker(
             model_name=settings.reranker_model_name,
             cpu_semaphore=cpu_semaphore,
+            cache_dir=settings.fastembed_cache_dir,
         )
         llm_router = ResilientLLMRouter(settings)
         verifier = CitationVerifierAndHydrator()
@@ -160,6 +161,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     resolved_settings = settings or get_settings()
+    configure_serverless_cache_env(resolved_settings.fastembed_cache_dir)
 
     app = FastAPI(
         title=resolved_settings.app_name,

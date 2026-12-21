@@ -4,6 +4,7 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
+from app.core.config import configure_serverless_cache_env, resolve_fastembed_cache_dir
 from app.core.logging import get_logger
 from app.domain.models import RerankedChunk, RetrievedChunk
 
@@ -53,9 +54,11 @@ class FastEmbedReranker:
         *,
         model_name: str = "Xenova/ms-marco-MiniLM-L-6-v2",
         cpu_semaphore: asyncio.Semaphore | None = None,
+        cache_dir: str | None = None,
     ) -> None:
         self._model_name = model_name
         self._cpu_semaphore = cpu_semaphore or asyncio.Semaphore(2)
+        self._cache_dir = cache_dir if cache_dir is not None else resolve_fastembed_cache_dir()
         self._encoder: Any | None = None
         self._load_lock = asyncio.Lock()
 
@@ -64,10 +67,14 @@ class FastEmbedReranker:
         return self._model_name
 
     def _load_sync(self) -> Any:
+        resolved_cache = configure_serverless_cache_env(self._cache_dir)
         from fastembed.rerank.cross_encoder import TextCrossEncoder
 
-        logger.info("reranker_loading_onnx", model=self._model_name)
-        encoder = TextCrossEncoder(model_name=self._model_name)
+        logger.info("reranker_loading_onnx", model=self._model_name, cache_dir=resolved_cache)
+        if resolved_cache:
+            encoder = TextCrossEncoder(model_name=self._model_name, cache_dir=resolved_cache)
+        else:
+            encoder = TextCrossEncoder(model_name=self._model_name)
         logger.info("reranker_loaded_onnx", model=self._model_name)
         return encoder
 

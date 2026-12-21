@@ -35,7 +35,7 @@ def create_db_pool(settings: Settings, conninfo: str | None = None) -> AsyncConn
         max_size=settings.db_pool_max_size,
         open=False,
         configure=_configure_connection,
-        kwargs={"autocommit": False, "prepare_threshold": 0},
+        kwargs={"autocommit": False, "prepare_threshold": 0, "connect_timeout": 10},
     )
 
 

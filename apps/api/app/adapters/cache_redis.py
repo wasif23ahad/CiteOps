@@ -11,6 +11,7 @@ import numpy as np
 from redis.asyncio import Redis
 
 from app.adapters.corpus_version import CorpusVersionStore
+from app.core.config import resolve_redis_op_timeout_seconds
 from app.core.logging import get_logger
 from app.domain.models import DocType
 
@@ -18,7 +19,6 @@ logger = get_logger(__name__)
 
 _WS_RE = re.compile(r"\s+")
 _TRAILING_PUNCT_RE = re.compile(r"[?.!\s]+$")
-_REDIS_OP_TIMEOUT_S = 0.4
 
 
 def normalize_query(query: str) -> str:
@@ -118,7 +118,7 @@ class RedisSemanticCache:
             return None
         key = self._exact_key(tenant_id, corpus_version, doc_types, query)
         try:
-            async with asyncio.timeout(_REDIS_OP_TIMEOUT_S):
+            async with asyncio.timeout(resolve_redis_op_timeout_seconds()):
                 raw = await self._redis.get(key)
             if not raw:
                 return None
@@ -143,7 +143,7 @@ class RedisSemanticCache:
 
         key = self._vector_key(tenant_id, corpus_version, doc_types)
         try:
-            async with asyncio.timeout(_REDIS_OP_TIMEOUT_S):
+            async with asyncio.timeout(resolve_redis_op_timeout_seconds()):
                 entries = await self._redis.lrange(key, 0, self._max_entries - 1)  # type: ignore[misc]
             if not entries:
                 return None
@@ -203,7 +203,7 @@ class RedisSemanticCache:
         compressed_exact = zlib.compress(payload_json, level=1)
 
         try:
-            async with asyncio.timeout(_REDIS_OP_TIMEOUT_S):
+            async with asyncio.timeout(resolve_redis_op_timeout_seconds()):
                 pipe = self._redis.pipeline(transaction=False)
                 pipe.set(exact_key, compressed_exact, ex=ttl)
                 if query_embedding is not None:
