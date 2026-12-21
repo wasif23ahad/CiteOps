@@ -167,6 +167,25 @@ class CitationVerifierAndHydrator:
             if 1 <= p.passage_index <= max_index
         }
 
+        missing_evidence = [idx for idx in ordered_unique_indices if idx not in quotes_by_index]
+        if missing_evidence:
+            logger.warning(
+                "citation_verification_downgrade_missing_used_passages",
+                missing_indices=missing_evidence,
+            )
+            return VerificationOutcome(
+                status="insufficient_evidence",
+                answer=(
+                    "Unable to verify supporting quotes for the cited passages in the "
+                    "generated answer."
+                ),
+                missing_evidence_reason=(
+                    f"Citation verifier rejected unattested references {missing_evidence}."
+                ),
+                citations=[],
+                downgraded=True,
+            )
+
         hydrated: list[VerifiedCitation] = []
         for idx in ordered_unique_indices:
             reranked = passages[idx - 1]

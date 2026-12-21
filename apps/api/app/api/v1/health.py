@@ -13,6 +13,10 @@ from app.schemas.health import DependencyCheck, HealthResponse
 logger = get_logger(__name__)
 router = APIRouter(tags=["health"])
 
+_HEALTH_CACHE_TTL_S = 5.0
+_health_cache_lock = asyncio.Lock()
+_health_cache_entry: tuple[float, int, HealthResponse] | None = None
+
 
 async def _check_postgres(
     pool: AsyncConnectionPool | None,
@@ -83,38 +87,60 @@ async def _check_redis(redis_client: Redis | None) -> DependencyCheck:
 @router.get("/health", response_model=HealthResponse)
 async def health_check(request: Request, response: Response) -> HealthResponse:
     """Readiness and liveness probe verifying Postgres, pgvector, and Redis."""
+    global _health_cache_entry
+
     settings = getattr(request.app.state, "settings", None) or get_settings()
-    db_pool: AsyncConnectionPool | None = getattr(request.app.state, "db_pool", None)
-    redis_client: Redis | None = getattr(request.app.state, "redis", None)
+    use_cache = settings.app_env != "test"
+    now = time.monotonic()
 
-    (pg_check, vec_check), redis_check = await asyncio.gather(
-        _check_postgres(db_pool),
-        _check_redis(redis_client),
-    )
+    if use_cache and _health_cache_entry is not None and now < _health_cache_entry[0]:
+        _, cached_status, cached_body = _health_cache_entry
+        response.status_code = cached_status
+        return cached_body
 
-    overall: Literal["ok", "degraded", "unhealthy"]
-    if pg_check.status == "error" or vec_check.status == "error":
-        overall = "unhealthy"
-        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-    elif redis_check.status != "ok":
-        # Redis cache is fail-open by architecture design
-        overall = "degraded"
-    else:
-        overall = "ok"
+    async with _health_cache_lock:
+        now = time.monotonic()
+        if use_cache and _health_cache_entry is not None and now < _health_cache_entry[0]:
+            _, cached_status, cached_body = _health_cache_entry
+            response.status_code = cached_status
+            return cached_body
 
-    return HealthResponse(
-        status=overall,
-        service=settings.app_name,
-        environment=settings.app_env,
-        reranker_profile=settings.reranker_profile,
-        reranker_model=settings.reranker_model_name,
-        llm_provider=settings.llm_provider,
-        llm_model=settings.active_llm_model,
-        embedding_model=settings.embedding_model,
-        embedding_dim=settings.embedding_dim,
-        dependencies={
-            "postgres": pg_check,
-            "pgvector": vec_check,
-            "redis": redis_check,
-        },
-    )
+        db_pool: AsyncConnectionPool | None = getattr(request.app.state, "db_pool", None)
+        redis_client: Redis | None = getattr(request.app.state, "redis", None)
+
+        (pg_check, vec_check), redis_check = await asyncio.gather(
+            _check_postgres(db_pool),
+            _check_redis(redis_client),
+        )
+
+        overall: Literal["ok", "degraded", "unhealthy"]
+        status_code = status.HTTP_200_OK
+        if pg_check.status == "error" or vec_check.status == "error":
+            overall = "unhealthy"
+            status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        elif redis_check.status != "ok":
+            # Redis cache is fail-open by architecture design
+            overall = "degraded"
+        else:
+            overall = "ok"
+
+        body = HealthResponse(
+            status=overall,
+            service=settings.app_name,
+            environment=settings.app_env,
+            reranker_profile=settings.reranker_profile,
+            reranker_model=settings.reranker_model_name,
+            llm_provider=settings.llm_provider,
+            llm_model=settings.active_llm_model,
+            embedding_model=settings.embedding_model,
+            embedding_dim=settings.embedding_dim,
+            dependencies={
+                "postgres": pg_check,
+                "pgvector": vec_check,
+                "redis": redis_check,
+            },
+        )
+        response.status_code = status_code
+        if use_cache:
+            _health_cache_entry = (time.monotonic() + _HEALTH_CACHE_TTL_S, status_code, body)
+        return body

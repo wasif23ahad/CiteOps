@@ -93,10 +93,11 @@ jobs:
 
       - name: Run paced benchmark and generate scorecard
         id: run_eval
+        env:
+          SUITE: ${{ inputs.suite || 'full' }}
+          TARGET: ${{ inputs.target_url || 'inprocess' }}
+          DELAY: ${{ inputs.delay_seconds || '2.5' }}
         run: |
-          SUITE="${{ inputs.suite || 'full' }}"
-          TARGET="${{ inputs.target_url || 'inprocess' }}"
-          DELAY="${{ inputs.delay_seconds || '2.5' }}"
           uv run --directory apps/api python ../../evals/run_benchmark.py \
             --suite "$SUITE" \
             --target "$TARGET" \
@@ -106,8 +107,9 @@ jobs:
 
       - name: Publish Markdown scorecard to job summary
         if: always()
+        env:
+          SUITE: ${{ inputs.suite || 'full' }}
         run: |
-          SUITE="${{ inputs.suite || 'full' }}"
           if [ -f "evals/reports/scorecard_${SUITE}.md" ]; then
             cat "evals/reports/scorecard_${SUITE}.md" >> "$GITHUB_STEP_SUMMARY"
           fi

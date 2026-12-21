@@ -19,6 +19,19 @@ logger = get_logger(__name__)
 
 _WS_RE = re.compile(r"\s+")
 _TRAILING_PUNCT_RE = re.compile(r"[?.!\s]+$")
+_MAX_CACHE_DECOMPRESSED_BYTES = 512 * 1024  # 512 KB decompression bomb guard
+
+
+def _safe_decompress(raw: bytes) -> bytes:
+    """Decompress cached zlib payload with a hard upper byte bound against zip bombs."""
+    decomp = zlib.decompressobj()
+    data = decomp.decompress(raw, _MAX_CACHE_DECOMPRESSED_BYTES)
+    if decomp.unconsumed_tail:
+        raise ValueError("Cached payload exceeded maximum permitted decompressed size.")
+    data += decomp.flush(_MAX_CACHE_DECOMPRESSED_BYTES - len(data))
+    if not decomp.eof:
+        raise ValueError("Cached payload truncated or exceeded decompression limit.")
+    return data
 
 
 def normalize_query(query: str) -> str:
@@ -31,7 +44,7 @@ def doc_types_fingerprint(doc_types: Sequence[DocType] | None) -> str:
     if not doc_types:
         return "all"
     canonical = ",".join(sorted(set(doc_types)))
-    return hashlib.sha1(canonical.encode()).hexdigest()[:12]
+    return hashlib.sha256(canonical.encode()).hexdigest()[:12]
 
 
 def _pack_semantic_entry(embedding: Sequence[float], payload_json: bytes) -> bytes:
@@ -123,7 +136,7 @@ class RedisSemanticCache:
             if not raw:
                 return None
             raw_bytes = raw if isinstance(raw, bytes) else str(raw).encode()
-            decompressed = zlib.decompress(raw_bytes)
+            decompressed = _safe_decompress(raw_bytes)
             parsed: dict[str, Any] = json.loads(decompressed)
             return parsed
         except Exception as exc:
@@ -178,7 +191,7 @@ class RedisSemanticCache:
             if best_sim < self._threshold:
                 return None
 
-            parsed: dict[str, Any] = json.loads(zlib.decompress(payloads[best_idx]))
+            parsed: dict[str, Any] = json.loads(_safe_decompress(payloads[best_idx]))
             return parsed, round(best_sim, 4)
         except Exception as exc:
             logger.warning("cache_l2_lookup_failed", tenant_id=tenant_id, error=str(exc))

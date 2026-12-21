@@ -5,6 +5,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, s
 
 from app.adapters.parser_pymupdf import UnsupportedDocumentFormatError
 from app.core.config import is_vercel_runtime
+from app.core.rate_limit import enforce_tenant_rate_limit
 from app.domain.models import TENANT_ID_PATTERN, DocType
 from app.schemas.ingest import IngestResponse
 from app.services.ingestion import MAX_UPLOAD_BYTES, IngestionOrchestrator, PayloadTooLargeError
@@ -37,6 +38,7 @@ async def ingest_document(
     replace_existing: Annotated[bool, Form()] = True,
 ) -> IngestResponse:
     """Idempotently ingest a PDF or Markdown file into a tenant's isolated knowledge base."""
+    await enforce_tenant_rate_limit(request, tenant_id)
     orchestrator = _get_orchestrator(request)
 
     max_upload_bytes = _VERCEL_MAX_UPLOAD_BYTES if is_vercel_runtime() else MAX_UPLOAD_BYTES

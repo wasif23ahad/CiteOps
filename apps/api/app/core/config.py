@@ -125,7 +125,22 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _resolve_platform_defaults(self) -> "Settings":
-        """Auto-map Vercel Marketplace Neon/Upstash env vars and serverless pool sizing."""
+        """Auto-map Vercel Marketplace Neon/Upstash env vars, pool sizing, and prod guards."""
+        self.citeops_internal_api_key = self.citeops_internal_api_key.strip()
+
+        if self.app_env in ("production", "staging"):
+            if (
+                not self.citeops_internal_api_key
+                or len(self.citeops_internal_api_key) < 24
+                or self.citeops_internal_api_key == "dev-internal-key-change-me"
+            ):
+                raise ValueError(
+                    "CITEOPS_INTERNAL_API_KEY must be set to a high-entropy secret (>= 24 chars) "
+                    "in staging/production environments."
+                )
+            if "*" in self.cors_origin_list:
+                raise ValueError("Wildcard '*' is not allowed in CORS_ORIGINS in production.")
+
         if "database_url" not in self.model_fields_set:
             postgres_url = os.getenv("POSTGRES_URL", "").strip()
             if postgres_url:

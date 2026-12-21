@@ -54,7 +54,13 @@ class GeminiEmbeddingAdapter:
             raise ValueError(
                 "GEMINI_API_KEY is required when EMBEDDING_PROVIDER='gemini'."
             )
-        self._client = genai.Client(api_key=api_key)
+        self._client = genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(
+                timeout=15_000,
+                retry_options=types.HttpRetryOptions(attempts=1),
+            ),
+        )
         self._model_name = model_name
         self._dimensions = dimensions
         self._batch_size = max(1, min(batch_size, 100))

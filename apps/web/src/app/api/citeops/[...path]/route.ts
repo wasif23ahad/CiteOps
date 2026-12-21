@@ -13,6 +13,85 @@ const MAX_INGEST_BODY_BYTES = process.env.VERCEL
 
 const UUID_SEGMENT_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SAFE_REQUEST_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+function getAllowedOrigins(request: NextRequest): Set<string> {
+  const allowed = new Set<string>([request.nextUrl.origin]);
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const forwardedProto =
+    request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || "https";
+  if (forwardedHost) {
+    allowed.add(`${forwardedProto}://${forwardedHost}`);
+  }
+  const host = request.headers.get("host")?.trim();
+  if (host) {
+    allowed.add(`${request.nextUrl.protocol}//${host}`);
+  }
+  return allowed;
+}
+
+function isSameOriginAllowed(request: NextRequest): boolean {
+  if (!MUTATING_METHODS.has(request.method)) {
+    return true;
+  }
+  // Reject cross-site browser requests (including CORS-safelisted multipart form CSRF)
+  const fetchSite = request.headers.get("sec-fetch-site")?.toLowerCase();
+  if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
+    return false;
+  }
+
+  const allowedOrigins = getAllowedOrigins(request);
+  const originHeader = request.headers.get("origin");
+  if (originHeader) {
+    return allowedOrigins.has(originHeader);
+  }
+  const refererHeader = request.headers.get("referer");
+  if (refererHeader) {
+    try {
+      return allowedOrigins.has(new URL(refererHeader).origin);
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function readBoundedBody(
+  request: NextRequest,
+  maxBytes: number
+): Promise<Uint8Array | null> {
+  if (!request.body) {
+    return new Uint8Array(0);
+  }
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
 
 function isAllowedUpstreamRoute(method: string, segments: string[]): boolean {
   if (
@@ -48,11 +127,18 @@ async function proxyRequest(
   request: NextRequest,
   context: { params: Promise<{ path: string[] }> }
 ): Promise<NextResponse> {
+  if (!isSameOriginAllowed(request)) {
+    return NextResponse.json(
+      { detail: "Cross-origin mutating request rejected." },
+      { status: 403, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
   const { path: pathSegments } = await context.params;
   if (!isAllowedUpstreamRoute(request.method, pathSegments)) {
     return NextResponse.json(
       { detail: "Route not permitted on CiteOps BFF proxy." },
-      { status: 404 }
+      { status: 404, headers: { "Cache-Control": "no-store" } }
     );
   }
 
@@ -70,7 +156,7 @@ async function proxyRequest(
     if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
       return NextResponse.json(
         { detail: "Request payload exceeds maximum permitted size." },
-        { status: 413 }
+        { status: 413, headers: { "Cache-Control": "no-store" } }
       );
     }
   }
@@ -81,7 +167,7 @@ async function proxyRequest(
     headers.set("content-type", contentType);
   }
   const reqId = request.headers.get("x-request-id");
-  if (reqId) {
+  if (reqId && SAFE_REQUEST_ID_RE.test(reqId)) {
     headers.set("x-request-id", reqId);
   }
   if (internalApiKey) {
@@ -89,15 +175,19 @@ async function proxyRequest(
   }
 
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
-  let body: ArrayBuffer | undefined;
+  let body: BodyInit | undefined;
   if (hasBody) {
-    body = await request.arrayBuffer();
-    if (body.byteLength > maxBytes) {
+    const bounded = await readBoundedBody(request, maxBytes);
+    if (bounded === null) {
       return NextResponse.json(
         { detail: "Request payload exceeds maximum permitted size." },
-        { status: 413 }
+        { status: 413, headers: { "Cache-Control": "no-store" } }
       );
     }
+    body = bounded.buffer.slice(
+      bounded.byteOffset,
+      bounded.byteOffset + bounded.byteLength
+    ) as ArrayBuffer;
   }
 
   try {
@@ -111,11 +201,13 @@ async function proxyRequest(
     });
 
     const responseBuffer = await upstream.arrayBuffer();
-    const outHeaders = new Headers();
+    const outHeaders = new Headers({ "Cache-Control": "no-store" });
     const respType = upstream.headers.get("content-type");
     if (respType) outHeaders.set("content-type", respType);
     const respReqId = upstream.headers.get("x-request-id");
-    if (respReqId) outHeaders.set("x-request-id", respReqId);
+    if (respReqId && SAFE_REQUEST_ID_RE.test(respReqId)) {
+      outHeaders.set("x-request-id", respReqId);
+    }
     const retryAfter = upstream.headers.get("retry-after");
     if (retryAfter) outHeaders.set("retry-after", retryAfter);
 
@@ -131,7 +223,7 @@ async function proxyRequest(
     });
     return NextResponse.json(
       { detail: "CiteOps API backend is temporarily unreachable." },
-      { status: 502 }
+      { status: 502, headers: { "Cache-Control": "no-store" } }
     );
   }
 }

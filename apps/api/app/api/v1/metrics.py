@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, Request, status
 
 from app.core.config import get_settings
+from app.core.rate_limit import enforce_tenant_rate_limit
 from app.domain.ports import AuditRepoPort
 from app.schemas.common import TENANT_ID_PATTERN
 from app.schemas.metrics import MetricsSummaryResponse
@@ -26,6 +27,7 @@ async def get_metrics_summary(
     tenant_id: Annotated[str, Query(pattern=TENANT_ID_PATTERN)],
 ) -> MetricsSummaryResponse:
     """Return RLS-scoped operational metrics (hit rate, abstention rate, p50/p95 latencies)."""
+    await enforce_tenant_rate_limit(request, tenant_id)
     repo = _get_audit_repo(request)
     settings = getattr(request.app.state, "settings", None) or get_settings()
     summary = await repo.get_metrics_summary(tenant_id)

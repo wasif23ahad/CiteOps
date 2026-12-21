@@ -8,6 +8,9 @@ from app.domain.models import ParsedPage
 
 SUPPORTED_EXTENSIONS = frozenset({".pdf", ".md", ".markdown", ".txt"})
 _PAGE_MARKER_RE = re.compile(r"^\s*<!--\s*page\s*:\s*(\d+)\s*-->\s*$", re.IGNORECASE)
+MAX_PDF_PAGES = 200
+MAX_EXTRACTED_CHARS = 2_000_000
+MAX_PAGE_NUMBER = 10_000
 
 
 class UnsupportedDocumentFormatError(ValueError):
@@ -39,8 +42,13 @@ class PyMuPDFDocumentParser:
             )
 
         pages: list[ParsedPage] = []
+        total_chars = 0
         try:
             with pymupdf.open(stream=file_bytes, filetype="pdf") as pdf_doc:
+                if pdf_doc.page_count > MAX_PDF_PAGES:
+                    raise UnsupportedDocumentFormatError(
+                        f"PDF exceeds maximum supported page count ({MAX_PDF_PAGES} pages)."
+                    )
                 raw_chunks = pymupdf4llm.to_markdown(pdf_doc, page_chunks=True)
                 for idx, item in enumerate(raw_chunks, start=1):
                     if isinstance(item, dict):
@@ -58,6 +66,11 @@ class PyMuPDFDocumentParser:
                         page_number = idx
 
                     if text:
+                        total_chars += len(text)
+                        if total_chars > MAX_EXTRACTED_CHARS:
+                            raise UnsupportedDocumentFormatError(
+                                "Extracted PDF text exceeds maximum permitted length."
+                            )
                         pages.append(ParsedPage(page_number=page_number, markdown_text=text))
         except UnsupportedDocumentFormatError:
             raise
@@ -74,10 +87,18 @@ class PyMuPDFDocumentParser:
 
     def _parse_markdown_or_text(self, file_bytes: bytes) -> list[ParsedPage]:
         decoded = file_bytes.decode("utf-8", errors="replace").replace("\r\n", "\n")
+        if len(decoded) > MAX_EXTRACTED_CHARS:
+            raise UnsupportedDocumentFormatError(
+                "Document text exceeds maximum permitted length."
+            )
 
         # Support form-feed (\f) splits if explicit HTML page markers are absent
         if "\f" in decoded and not _PAGE_MARKER_RE.search(decoded):
             segments = decoded.split("\f")
+            if len(segments) > MAX_PDF_PAGES:
+                raise UnsupportedDocumentFormatError(
+                    f"Document exceeds maximum supported page count ({MAX_PDF_PAGES} pages)."
+                )
             pages = [
                 ParsedPage(page_number=i, markdown_text=seg.strip())
                 for i, seg in enumerate(segments, start=1)
@@ -92,7 +113,12 @@ class PyMuPDFDocumentParser:
         for line in decoded.split("\n"):
             match = _PAGE_MARKER_RE.match(line)
             if match:
-                current_page = max(1, int(match.group(1)))
+                parsed_page = int(match.group(1))
+                if parsed_page < 1 or parsed_page > MAX_PAGE_NUMBER:
+                    raise UnsupportedDocumentFormatError(
+                        f"Page marker {parsed_page} is outside valid bounds (1..{MAX_PAGE_NUMBER})."
+                    )
+                current_page = parsed_page
                 continue
             buffers.setdefault(current_page, []).append(line)
 

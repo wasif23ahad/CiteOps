@@ -135,6 +135,10 @@ class SlidingWindowRateLimiter:
             ]
             for stale_key in stale_keys:
                 self._fallback_buckets.pop(stale_key, None)
+            # Hard cap: evict oldest active key if still at limit under key-rotation flood
+            while len(self._fallback_buckets) >= self._MAX_FALLBACK_BUCKETS:
+                oldest_key = next(iter(self._fallback_buckets))
+                self._fallback_buckets.pop(oldest_key, None)
 
         bucket = self._fallback_buckets.setdefault(key, deque())
         while bucket and bucket[0] <= cutoff:
@@ -156,3 +160,21 @@ class SlidingWindowRateLimiter:
             remaining=max(0, limit - len(bucket)),
             retry_after_seconds=0,
         )
+
+
+async def enforce_tenant_rate_limit(request: object, tenant_id: str) -> None:
+    """Enforce per-tenant sliding-window rate limits on FastAPI route handlers."""
+    from fastapi import HTTPException, status
+
+    app_state = getattr(getattr(request, "app", None), "state", None)
+    limiter: SlidingWindowRateLimiter | None = getattr(app_state, "rate_limiter", None)
+    if limiter is None:
+        return
+    try:
+        await limiter.check_tenant(tenant_id)
+    except RateLimitExceededError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=exc.detail,
+            headers={"Retry-After": str(exc.decision.retry_after_seconds)},
+        ) from exc

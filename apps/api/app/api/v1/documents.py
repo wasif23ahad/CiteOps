@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 
+from app.core.rate_limit import enforce_tenant_rate_limit
 from app.domain.models import DocType
 from app.schemas.common import TENANT_ID_PATTERN
 from app.schemas.documents import DocumentDeleteResponse, DocumentListResponse
@@ -30,6 +31,7 @@ async def list_documents(
     doc_type: Annotated[DocType | None, Query()] = None,
 ) -> DocumentListResponse:
     """List active documents belonging strictly to `tenant_id`."""
+    await enforce_tenant_rate_limit(request, tenant_id)
     svc = _get_lifecycle_service(request)
     return await svc.list_documents(tenant_id=tenant_id, doc_type=doc_type)
 
@@ -41,6 +43,7 @@ async def delete_document(
     tenant_id: Annotated[str, Query(pattern=TENANT_ID_PATTERN)],
 ) -> DocumentDeleteResponse:
     """Delete a tenant's document + chunks (RLS-enforced) and invalidate tenant caches."""
+    await enforce_tenant_rate_limit(request, tenant_id)
     svc = _get_lifecycle_service(request)
     result = await svc.delete_document(tenant_id=tenant_id, document_id=document_id)
     if result is None:

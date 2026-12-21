@@ -16,6 +16,8 @@ from app.services.chunker import StructureAwareChunker
 logger = get_logger(__name__)
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB
+MAX_CHUNKS_PER_DOC = 500
+_PARSE_TIMEOUT_SECONDS = 30.0
 
 
 class PayloadTooLargeError(ValueError):
@@ -164,7 +166,14 @@ class IngestionOrchestrator:
             return pages, chunks
 
         async with self._cpu_semaphore:
-            return await asyncio.to_thread(_work)
+            async with asyncio.timeout(_PARSE_TIMEOUT_SECONDS):
+                pages, chunks = await asyncio.to_thread(_work)
+        if len(chunks) > MAX_CHUNKS_PER_DOC:
+            raise ValueError(
+                f"Document produced {len(chunks)} chunks, exceeding maximum of "
+                f"{MAX_CHUNKS_PER_DOC} chunks per document."
+            )
+        return pages, chunks
 
 
 class DocumentLifecycleService:
